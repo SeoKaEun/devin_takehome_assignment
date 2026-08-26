@@ -18,3 +18,6 @@
 #
 -e .[development,bigquery,druid,duckdb,fastmcp,gevent,gsheets,mysql,postgres,presto,prophet,trino,thumbnails]
 -e ./superset-extensions-cli[test]
+
+# nodeenv 1.8 imports pkg_resources, which setuptools 82+ no longer provides
+nodeenv>=1.10.0,<2.0.0
