@@ -26,7 +26,7 @@ under the License.
 
 ## Background
 
-As of setuptools 81.0.0, the `pkg_resources` API is deprecated and will be removed. This affects several packages in the Python ecosystem.
+Setuptools 82.0.0 removed the deprecated `pkg_resources` API. Dependencies used with newer setuptools releases must use modern packaging APIs.
 
 ## Current Status
 
@@ -39,22 +39,22 @@ The Superset codebase has already migrated away from `pkg_resources` to the mode
 
 ### Production Dependencies
 
-Some third-party dependencies may still use `pkg_resources`. Monitor your dependency tree for packages that haven't migrated yet.
+Superset's locked dependencies are compatible with setuptools 83. Dependency upgrades must be checked for direct `pkg_resources` imports because package metadata alone does not expose them.
 
 ## Migration Path
 
-### Short-term Solution
+### Dependency Requirements
 
-Pin setuptools to version 80.x to prevent breaking changes:
+Superset uses a setuptools release without `pkg_resources`:
 
 ```python
 # requirements/base.in
-setuptools<81
+setuptools>=83.0.0,<84.0.0
 ```
 
-This prevents the removal of `pkg_resources` while dependent packages are updated.
+Dependencies that imported `pkg_resources` must be upgraded to compatible releases. For example, development environments require `nodeenv>=1.10.0`.
 
-### Long-term Solution
+### Migration
 
 Update all dependencies to use `importlib.metadata` instead of `pkg_resources`:
 
@@ -83,13 +83,13 @@ eps = entry_points(group="group_name")
 ### For Superset Maintainers
 
 1. The Superset codebase already uses `importlib.metadata`
-2. Monitor third-party dependencies for updates
-3. Update setuptools pin once the ecosystem is ready
+2. Check third-party dependency source for direct `pkg_resources` imports
+3. Keep dependency locks on releases compatible with the pinned setuptools version
 
 ### For Extension Developers
 
 1. **Update your packages** to use `importlib.metadata` instead of `pkg_resources`
-2. **Test with setuptools >= 81.0.0** once all packages are migrated
+2. **Test with setuptools >= 82.0.0** after migrating
 
 ## References
 
