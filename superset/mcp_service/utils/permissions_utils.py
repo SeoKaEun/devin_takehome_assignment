@@ -19,14 +19,14 @@
 
 from typing import Optional
 
+from flask import g
 from flask_appbuilder.security.sqla.models import User
 
 
 def get_current_user() -> Optional[User]:
     """Get the current authenticated user."""
     try:
-        from flask import g
-
         return getattr(g, "user", None)
-    except Exception:
+    except RuntimeError:
+        # Outside an application context there is no authenticated user.
         return None

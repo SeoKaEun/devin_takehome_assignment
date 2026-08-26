@@ -2040,6 +2040,11 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 verify_jwt_in_request()
                 user = self.load_user(get_jwt_identity())
             except Exception:  # pylint: disable=broad-except
+                logger.warning(
+                    "Bearer token authentication failed; "
+                    "treating the request as unauthenticated",
+                    exc_info=True,
+                )
                 return None
             if user is None:
                 return None

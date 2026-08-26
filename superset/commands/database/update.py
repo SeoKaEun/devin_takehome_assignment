@@ -81,7 +81,13 @@ class UpdateDatabaseCommand(BaseCommand):
         force_update: bool = False
         try:
             original_catalog = self._model.get_default_catalog()
-        except Exception:
+        except Exception:  # pylint: disable=broad-except
+            logger.warning(
+                "Failed to get the default catalog for database %s; "
+                "forcing an update of its assets",
+                original_database_name,
+                exc_info=True,
+            )
             original_catalog = None
             force_update = True
 

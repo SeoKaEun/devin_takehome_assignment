@@ -281,6 +281,11 @@ class ExtraCache:
                 self.cache_key_wrapper(json.dumps(user_roles))
             return user_roles
         except Exception:  # pylint: disable=broad-except
+            logger.warning(
+                "Failed to resolve roles for the current user; "
+                "treating the user as having no roles",
+                exc_info=True,
+            )
             return None
 
     def current_user_rls_rules(self) -> list[str] | None:
