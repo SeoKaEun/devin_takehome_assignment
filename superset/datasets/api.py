@@ -18,12 +18,9 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
-from io import BytesIO
 from typing import Any, Callable
-from zipfile import is_zipfile, ZipFile
 
-from flask import request, Response, send_file
+from flask import request, Response
 from flask_appbuilder import permission_name
 from flask_appbuilder.api import expose, protect, rison as parse_rison, safe
 from flask_appbuilder.api.schemas import get_item_schema
@@ -57,8 +54,6 @@ from superset.commands.dataset.restore import RestoreDatasetCommand
 from superset.commands.dataset.update import UpdateDatasetCommand
 from superset.commands.dataset.warm_up_cache import DatasetWarmUpCacheCommand
 from superset.commands.exceptions import CommandException
-from superset.commands.importers.exceptions import NoValidFilesFoundError
-from superset.commands.importers.v1.utils import get_contents_from_bundle
 from superset.commands.purge import PurgeArchivedCommand, SoftDeleteBinding
 from superset.connectors.sqla.models import SqlaTable
 from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP, RouteMethod
@@ -92,8 +87,13 @@ from superset.exceptions import (
 )
 from superset.jinja_context import BaseTemplateProcessor, get_template_processor
 from superset.subjects.filters import FilterRelatedSubjects, subject_type_filter
-from superset.utils import json
-from superset.utils.core import parse_boolean_string, sanitize_cookie_token
+from superset.utils.core import parse_boolean_string
+from superset.utils.import_export import (
+    export_zip_response,
+    get_contents_from_upload,
+    get_json_form_field,
+    get_ssh_tunnel_credentials,
+)
 from superset.versioning.api_helpers import (
     current_entity_etag_uuid,
     current_entity_version_info,
@@ -794,32 +794,12 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
               $ref: '#/components/responses/500'
         """
         requested_ids = kwargs["rison"]
-
-        timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
-        root = f"dataset_export_{timestamp}"
-        filename = f"{root}.zip"
-
-        buf = BytesIO()
-        with ZipFile(buf, "w") as bundle:
-            try:
-                for file_name, file_content in ExportDatasetsCommand(
-                    requested_ids
-                ).run():
-                    with bundle.open(f"{root}/{file_name}", "w") as fp:
-                        fp.write(file_content().encode())
-            except DatasetNotFoundError:
-                return self.response_404()
-        buf.seek(0)
-
-        response = send_file(
-            buf,
-            mimetype="application/zip",
-            as_attachment=True,
-            download_name=filename,
-        )
-        if token := sanitize_cookie_token(request.args.get("token")):
-            response.set_cookie(token, "done", max_age=600)
-        return response
+        try:
+            return export_zip_response(
+                "dataset", ExportDatasetsCommand(requested_ids).run()
+            )
+        except DatasetNotFoundError:
+            return self.response_404()
 
     @expose("/duplicate", methods=("POST",))
     @protect()
@@ -1378,49 +1358,18 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         upload = request.files.get("formData")
         if not upload:
             return self.response_400()
-        if is_zipfile(upload):
-            with ZipFile(upload) as bundle:
-                contents = get_contents_from_bundle(bundle)
-        else:
-            upload.seek(0)
-            contents = {upload.filename: upload.read()}
-
-        if not contents:
-            raise NoValidFilesFoundError()
-
-        passwords = (
-            json.loads(request.form["passwords"])
-            if "passwords" in request.form
-            else None
-        )
-        overwrite = request.form.get("overwrite") == "true"
-        sync_columns = request.form.get("sync_columns") == "true"
-        sync_metrics = request.form.get("sync_metrics") == "true"
-        ssh_tunnel_passwords = (
-            json.loads(request.form["ssh_tunnel_passwords"])
-            if "ssh_tunnel_passwords" in request.form
-            else None
-        )
-        ssh_tunnel_private_keys = (
-            json.loads(request.form["ssh_tunnel_private_keys"])
-            if "ssh_tunnel_private_keys" in request.form
-            else None
-        )
-        ssh_tunnel_priv_key_passwords = (
-            json.loads(request.form["ssh_tunnel_private_key_passwords"])
-            if "ssh_tunnel_private_key_passwords" in request.form
-            else None
-        )
+        contents = get_contents_from_upload(upload, allow_single_file=True)
+        ssh_tunnel = get_ssh_tunnel_credentials()
 
         command = ImportDatasetsCommand(
             contents,
-            passwords=passwords,
-            overwrite=overwrite,
-            sync_columns=sync_columns,
-            sync_metrics=sync_metrics,
-            ssh_tunnel_passwords=ssh_tunnel_passwords,
-            ssh_tunnel_private_keys=ssh_tunnel_private_keys,
-            ssh_tunnel_priv_key_passwords=ssh_tunnel_priv_key_passwords,
+            passwords=get_json_form_field("passwords"),
+            overwrite=request.form.get("overwrite") == "true",
+            sync_columns=request.form.get("sync_columns") == "true",
+            sync_metrics=request.form.get("sync_metrics") == "true",
+            ssh_tunnel_passwords=ssh_tunnel.passwords,
+            ssh_tunnel_private_keys=ssh_tunnel.private_keys,
+            ssh_tunnel_priv_key_passwords=ssh_tunnel.private_key_passwords,
         )
         command.run()
         return self.response(200, message="OK")

@@ -14,23 +14,19 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-from datetime import datetime
-from io import BytesIO
-from zipfile import is_zipfile, ZipFile
-
-from flask import request, Response, send_file
+from flask import request, Response
 from flask_appbuilder.api import expose, protect
 
 from superset.commands.export.assets import ExportAssetsCommand
-from superset.commands.importers.exceptions import (
-    IncorrectFormatError,
-    NoValidFilesFoundError,
-)
 from superset.commands.importers.v1.assets import ImportAssetsCommand
-from superset.commands.importers.v1.utils import get_contents_from_bundle
 from superset.extensions import event_logger
-from superset.utils import json
 from superset.utils.core import parse_boolean_string
+from superset.utils.import_export import (
+    export_zip_response,
+    get_contents_from_upload,
+    get_json_form_field,
+    get_ssh_tunnel_credentials,
+)
 from superset.views.base_api import BaseSupersetApi, requires_form_data, statsd_metrics
 
 
@@ -73,24 +69,7 @@ class ImportExportRestApi(BaseSupersetApi):
             500:
               $ref: '#/components/responses/500'
         """
-        timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
-        root = f"assets_export_{timestamp}"
-        filename = f"{root}.zip"
-
-        buf = BytesIO()
-        with ZipFile(buf, "w") as bundle:
-            for file_name, file_content in ExportAssetsCommand().run():
-                with bundle.open(f"{root}/{file_name}", "w") as fp:
-                    fp.write(file_content().encode())
-        buf.seek(0)
-
-        response = send_file(
-            buf,
-            mimetype="application/zip",
-            as_attachment=True,
-            download_name=filename,
-        )
-        return response
+        return export_zip_response("assets", ExportAssetsCommand().run())
 
     @expose("/import/", methods=("POST",))
     @protect()
@@ -186,54 +165,20 @@ class ImportExportRestApi(BaseSupersetApi):
         upload = request.files.get("bundle")
         if not upload:
             return self.response_400()
-        if not is_zipfile(upload):
-            raise IncorrectFormatError("Not a ZIP file")
-
-        with ZipFile(upload) as bundle:
-            contents = get_contents_from_bundle(bundle)
-
-        if not contents:
-            raise NoValidFilesFoundError()
-        sparse = request.form.get("sparse") == "true"
-        # Defaults to True for backwards compatibility: historically this
-        # endpoint always overwrote existing assets.
-        overwrite = parse_boolean_string(request.form.get("overwrite", "true"))
-
-        passwords = (
-            json.loads(request.form["passwords"])
-            if "passwords" in request.form
-            else None
-        )
-        ssh_tunnel_passwords = (
-            json.loads(request.form["ssh_tunnel_passwords"])
-            if "ssh_tunnel_passwords" in request.form
-            else None
-        )
-        ssh_tunnel_private_keys = (
-            json.loads(request.form["ssh_tunnel_private_keys"])
-            if "ssh_tunnel_private_keys" in request.form
-            else None
-        )
-        ssh_tunnel_priv_key_passwords = (
-            json.loads(request.form["ssh_tunnel_private_key_passwords"])
-            if "ssh_tunnel_private_key_passwords" in request.form
-            else None
-        )
-        encrypted_extra_secrets = (
-            json.loads(request.form["encrypted_extra_secrets"])
-            if "encrypted_extra_secrets" in request.form
-            else None
-        )
+        contents = get_contents_from_upload(upload)
+        ssh_tunnel = get_ssh_tunnel_credentials()
 
         command = ImportAssetsCommand(
             contents,
-            sparse=sparse,
-            overwrite=overwrite,
-            passwords=passwords,
-            ssh_tunnel_passwords=ssh_tunnel_passwords,
-            ssh_tunnel_private_keys=ssh_tunnel_private_keys,
-            ssh_tunnel_priv_key_passwords=ssh_tunnel_priv_key_passwords,
-            encrypted_extra_secrets=encrypted_extra_secrets,
+            sparse=request.form.get("sparse") == "true",
+            # Defaults to True for backwards compatibility: historically this
+            # endpoint always overwrote existing assets.
+            overwrite=parse_boolean_string(request.form.get("overwrite", "true")),
+            passwords=get_json_form_field("passwords"),
+            ssh_tunnel_passwords=ssh_tunnel.passwords,
+            ssh_tunnel_private_keys=ssh_tunnel.private_keys,
+            ssh_tunnel_priv_key_passwords=ssh_tunnel.private_key_passwords,
+            encrypted_extra_secrets=get_json_form_field("encrypted_extra_secrets"),
         )
         command.run()
         return self.response(200, message="OK")

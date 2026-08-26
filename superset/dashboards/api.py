@@ -18,13 +18,12 @@
 import functools
 import logging
 import uuid
-from datetime import datetime
 from io import BytesIO
 from typing import Any, Callable, cast
-from zipfile import is_zipfile, ZipFile
+from zipfile import ZipFile
 
 import rison
-from flask import current_app, g, redirect, request, Response, send_file, url_for
+from flask import current_app, g, redirect, request, Response, url_for
 from flask_appbuilder import permission_name
 from flask_appbuilder.api import (
     expose,
@@ -87,8 +86,6 @@ from superset.commands.database.exceptions import DatasetValidationError
 from superset.commands.distributed_lock.acquire import AcquireDistributedLock
 from superset.commands.distributed_lock.release import ReleaseDistributedLock
 from superset.commands.exceptions import TagForbiddenError
-from superset.commands.importers.exceptions import NoValidFilesFoundError
-from superset.commands.importers.v1.utils import get_contents_from_bundle
 from superset.commands.purge import PurgeArchivedCommand, SoftDeleteBinding
 from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP, RouteMethod
 from superset.daos.dashboard import DashboardDAO, EmbeddedDashboardDAO
@@ -161,9 +158,15 @@ from superset.tasks.thumbnails import (
     cache_dashboard_thumbnail,
 )
 from superset.tasks.utils import get_current_user
-from superset.utils import json
-from superset.utils.core import parse_boolean_string, sanitize_cookie_token
+from superset.utils.core import parse_boolean_string
 from superset.utils.file import get_filename
+from superset.utils.import_export import (
+    export_zip_response,
+    get_contents_from_upload,
+    get_json_form_field,
+    get_ssh_tunnel_credentials,
+    send_zip_file,
+)
 from superset.utils.pdf import build_pdf_from_screenshots
 from superset.utils.screenshots import (
     DashboardScreenshot,
@@ -1612,32 +1615,12 @@ class DashboardRestApi(
               $ref: '#/components/responses/500'
         """
         requested_ids = kwargs["rison"]
-
-        timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
-        root = f"dashboard_export_{timestamp}"
-        filename = f"{root}.zip"
-
-        buf = BytesIO()
-        with ZipFile(buf, "w") as bundle:
-            try:
-                for file_name, file_content in ExportDashboardsCommand(
-                    requested_ids
-                ).run():
-                    with bundle.open(f"{root}/{file_name}", "w") as fp:
-                        fp.write(file_content().encode())
-            except DashboardNotFoundError:
-                return self.response_404()
-        buf.seek(0)
-
-        response = send_file(
-            buf,
-            mimetype="application/zip",
-            as_attachment=True,
-            download_name=filename,
-        )
-        if token := sanitize_cookie_token(request.args.get("token")):
-            response.set_cookie(token, "done", max_age=600)
-        return response
+        try:
+            return export_zip_response(
+                "dashboard", ExportDashboardsCommand(requested_ids).run()
+            )
+        except DashboardNotFoundError:
+            return self.response_404()
 
     @expose("/<pk>/export_as_example/", methods=("GET",))
     @protect()
@@ -1720,15 +1703,7 @@ class DashboardRestApi(
 
         filename = f"{safe_name}_example.zip"
 
-        response = send_file(
-            buf,
-            mimetype="application/zip",
-            as_attachment=True,
-            download_name=filename,
-        )
-        if token := sanitize_cookie_token(request.args.get("token")):
-            response.set_cookie(token, "done", max_age=600)
-        return response
+        return send_zip_file(buf, filename)
 
     @expose("/<pk>/export_xlsx/", methods=("POST",))
     @protect()
@@ -2486,48 +2461,19 @@ class DashboardRestApi(
         upload = request.files.get("formData")
         if not upload:
             return self.response_400()
-        if is_zipfile(upload):
-            with ZipFile(upload) as bundle:
-                contents = get_contents_from_bundle(bundle)
-        else:
-            upload.seek(0)
-            contents = {upload.filename: upload.read()}
-
-        if not contents:
-            raise NoValidFilesFoundError()
-
-        passwords = (
-            json.loads(request.form["passwords"])
-            if "passwords" in request.form
-            else None
-        )
-        overwrite = request.form.get("overwrite") == "true"
-        overwrite_all = parse_boolean_string(request.form.get("overwrite_all", "false"))
-
-        ssh_tunnel_passwords = (
-            json.loads(request.form["ssh_tunnel_passwords"])
-            if "ssh_tunnel_passwords" in request.form
-            else None
-        )
-        ssh_tunnel_private_keys = (
-            json.loads(request.form["ssh_tunnel_private_keys"])
-            if "ssh_tunnel_private_keys" in request.form
-            else None
-        )
-        ssh_tunnel_priv_key_passwords = (
-            json.loads(request.form["ssh_tunnel_private_key_passwords"])
-            if "ssh_tunnel_private_key_passwords" in request.form
-            else None
-        )
+        contents = get_contents_from_upload(upload, allow_single_file=True)
+        ssh_tunnel = get_ssh_tunnel_credentials()
 
         command = ImportDashboardsCommand(
             contents,
-            passwords=passwords,
-            overwrite=overwrite,
-            overwrite_all=overwrite_all,
-            ssh_tunnel_passwords=ssh_tunnel_passwords,
-            ssh_tunnel_private_keys=ssh_tunnel_private_keys,
-            ssh_tunnel_priv_key_passwords=ssh_tunnel_priv_key_passwords,
+            passwords=get_json_form_field("passwords"),
+            overwrite=request.form.get("overwrite") == "true",
+            overwrite_all=parse_boolean_string(
+                request.form.get("overwrite_all", "false")
+            ),
+            ssh_tunnel_passwords=ssh_tunnel.passwords,
+            ssh_tunnel_private_keys=ssh_tunnel.private_keys,
+            ssh_tunnel_priv_key_passwords=ssh_tunnel.private_key_passwords,
         )
         command.run()
         return self.response(200, message="OK")

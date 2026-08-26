@@ -443,10 +443,10 @@ def test_import(
             }
         ),
     }
-    mocker.patch("superset.databases.api.is_zipfile", return_value=True)
-    mocker.patch("superset.databases.api.ZipFile")
+    mocker.patch("superset.utils.import_export.is_zipfile", return_value=True)
+    mocker.patch("superset.utils.import_export.ZipFile")
     mocker.patch(
-        "superset.databases.api.get_contents_from_bundle",
+        "superset.utils.import_export.get_contents_from_bundle",
         return_value=contents,
     )
     command = mocker.patch("superset.databases.api.ImportDatabasesCommand")
@@ -504,10 +504,10 @@ def test_import_with_encrypted_extra_secrets(
             }
         ),
     }
-    mocker.patch("superset.databases.api.is_zipfile", return_value=True)
-    mocker.patch("superset.databases.api.ZipFile")
+    mocker.patch("superset.utils.import_export.is_zipfile", return_value=True)
+    mocker.patch("superset.utils.import_export.ZipFile")
     mocker.patch(
-        "superset.databases.api.get_contents_from_bundle",
+        "superset.utils.import_export.get_contents_from_bundle",
         return_value=contents,
     )
     command = mocker.patch("superset.databases.api.ImportDatabasesCommand")
@@ -2626,9 +2626,12 @@ def test_import_includes_configuration_method(
     }
 
     with (
-        patch("superset.databases.api.is_zipfile", return_value=True),
-        patch("superset.databases.api.ZipFile"),
-        patch("superset.databases.api.get_contents_from_bundle", return_value=contents),
+        patch("superset.utils.import_export.is_zipfile", return_value=True),
+        patch("superset.utils.import_export.ZipFile"),
+        patch(
+            "superset.utils.import_export.get_contents_from_bundle",
+            return_value=contents,
+        ),
     ):
         form_data = {"formData": (BytesIO(b"test"), "test.zip")}
         response = client.post(
