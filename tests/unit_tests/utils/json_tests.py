@@ -221,6 +221,14 @@ def test_sensitive_fields() -> None:
     }
 
 
+def test_reveal_sensitive_missing_old_path() -> None:
+    assert json.reveal_sensitive(
+        {},
+        {"credentials_info": {"private_key": "XXXXXXXXXX"}},
+        {"$.credentials_info.private_key"},
+    ) == {"credentials_info": {"private_key": "XXXXXXXXXX"}}
+
+
 def test_base_json_conv():
     assert json.base_json_conv(np.bool_(1)) is True
     assert json.base_json_conv(np.int64(1)) == 1
