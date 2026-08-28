@@ -97,6 +97,49 @@ def test_quote_formulas_in_axis_names() -> None:
     df_to_excel(df)
 
 
+def test_quote_formulas_with_duplicate_column_labels() -> None:
+    """
+    Test that every column is quoted when column labels repeat.
+
+    A verbose_map rename can collapse two result-set columns onto one name,
+    which makes label-based access return a DataFrame instead of a Series.
+    """
+    df = pd.DataFrame([["=1+1", "=2+2", 3]], columns=["a", "a", "b"])
+    result = quote_formulas(df)
+    assert result.values.tolist() == [["'=1+1", "'=2+2", 3]]
+
+
+def test_quote_formulas_with_string_dtype() -> None:
+    """
+    Test that pandas string dtype columns are quoted, not just object ones.
+    """
+    df = pd.DataFrame({"formula": pd.Series(["=SUM(A1:A2)"], dtype="string")})
+    assert quote_formulas(df)["formula"].tolist() == ["'=SUM(A1:A2)"]
+
+
+def test_column_data_types_with_duplicate_column_labels() -> None:
+    """
+    Test that column types are applied positionally when labels repeat.
+    """
+    df = pd.DataFrame([["1", "2", "3"]], columns=["a", "a", "b"])
+    apply_column_types(df, [GenericDataType.STRING, GenericDataType.NUMERIC] * 2)
+    assert not is_numeric_dtype(df.iloc[:, 0])
+    assert is_numeric_dtype(df.iloc[:, 1])
+    assert not is_numeric_dtype(df.iloc[:, 2])
+
+
+def test_column_data_types_with_duplicate_temporal_columns() -> None:
+    """
+    Test that timezone-aware columns with repeated labels are stringified.
+    """
+    dt = datetime(2023, 1, 1, 0, 0, tzinfo=timezone.utc)
+    df = pd.DataFrame([[dt, dt]], columns=["dt", "dt"])
+    apply_column_types(df, [GenericDataType.TEMPORAL, GenericDataType.TEMPORAL])
+    assert df.values.tolist() == [
+        ["2023-01-01 00:00:00+00:00", "2023-01-01 00:00:00+00:00"]
+    ]
+
+
 def test_document_properties_are_neutral() -> None:
     """
     Test that exported workbooks do not carry identifying document properties.

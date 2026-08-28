@@ -19,6 +19,7 @@ from datetime import datetime
 from typing import Any
 
 import pandas as pd
+from pandas.api.types import is_object_dtype, is_string_dtype
 
 from superset.utils.core import GenericDataType
 
@@ -60,8 +61,13 @@ def quote_formulas(df: pd.DataFrame) -> pd.DataFrame:
     """
     Make sure to quote any formulas for security reasons.
     """
-    for col in df.select_dtypes(include="object").columns:
-        df[col] = df[col].apply(_quote_formula)
+    # Columns are addressed positionally: duplicate labels (the verbose_map
+    # rename can collapse two columns onto one name) make ``df[label]`` return
+    # a DataFrame rather than a Series, which would silently skip quoting.
+    for idx in range(len(df.columns)):
+        series = df.iloc[:, idx]
+        if is_object_dtype(series) or is_string_dtype(series):
+            df.isetitem(idx, series.map(_quote_formula))
 
     # Column headers and index labels are written to the sheet as well, and
     # pivot exports promote data values into both (a hostile warehouse string
@@ -104,20 +110,22 @@ def apply_column_types(
     :param column_types: The types of the columns
     :return: The dataframe with the column types applied
     """
-    for column, column_type in zip(df.columns, column_types, strict=False):
+    for idx, column_type in enumerate(column_types[: len(df.columns)]):
+        series = df.iloc[:, idx]
         if column_type == GenericDataType.NUMERIC:
             try:
-                df[column] = pd.to_numeric(df[column])
+                series = pd.to_numeric(series)
                 # if the number is too large, convert it to a string
                 # Excel does not support numbers larger than 10^15
-                df[column] = df[column].apply(
+                series = series.map(
                     lambda x: (
                         str(x) if isinstance(x, (int, float)) and abs(x) > 10**15 else x
                     )
                 )
             except ValueError:
-                df[column] = df[column].astype(str)
-        elif isinstance(df[column].dtype, pd.DatetimeTZDtype):
+                series = series.astype(str)
+            df.isetitem(idx, series)
+        elif isinstance(series.dtype, pd.DatetimeTZDtype):
             # timezones are not supported
-            df[column] = df[column].astype(str)
+            df.isetitem(idx, series.astype(str))
     return df
